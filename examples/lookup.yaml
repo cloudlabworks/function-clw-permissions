@@ -1,0 +1,57 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: nc2permissionlookups.cloudlabworks.dev
+spec:
+  group: cloudlabworks.dev
+  names:
+    kind: NC2PermissionLookup
+    plural: nc2permissionlookups
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [cloud, role]
+              properties:
+                cloud:
+                  type: string
+                  enum: [aws, azure, gcp]
+                role:
+                  type: string
+                  enum: [onboarding-user, nc2-app, console-sa, nodes-sa]
+            status:
+              type: object
+              properties:
+                permissionLookup:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+---
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: clw-nc2-permissions
+spec:
+  compositeTypeRef:
+    apiVersion: cloudlabworks.dev/v1alpha1
+    kind: NC2PermissionLookup
+  mode: Pipeline
+  pipeline:
+    - step: lookup-public-permissions
+      functionRef:
+        name: function-clw-permissions
+---
+apiVersion: cloudlabworks.dev/v1alpha1
+kind: NC2PermissionLookup
+metadata:
+  name: example
+  namespace: default
+spec:
+  cloud: aws
+  role: onboarding-user

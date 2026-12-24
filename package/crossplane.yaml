@@ -1,0 +1,12 @@
+apiVersion: meta.pkg.crossplane.io/v1
+kind: Function
+metadata:
+  name: function-clw-permissions
+  annotations:
+    meta.crossplane.io/maintainer: CloudLab Works
+    meta.crossplane.io/source: github.com/cloudlabworks/function-clw-permissions
+    meta.crossplane.io/license: MIT
+    meta.crossplane.io/description: Read publicly documented NC2 onboarding permissions and source provenance.
+spec:
+  crossplane:
+    version: ">=v2.0.0"
