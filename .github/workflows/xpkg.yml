@@ -1,0 +1,58 @@
+name: Crossplane xpkg
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'SemVer OCI tag, for example v0.1.0'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+      - name: Test and package both architectures
+        run: |
+          set -euo pipefail
+          go test ./...
+          go vet ./...
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/crossplane/cli/v2/cmd/crossplane@v2.5.1
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -o function .
+            image="clw-function-permissions:$arch"
+            docker build --platform "linux/$arch" --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$image" .
+            test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = "linux/$arch"
+            docker save -o "$RUNNER_TEMP/runtime-$arch.tar" "$image"
+            "$RUNNER_TEMP/bin/crossplane" xpkg build --package-root package --examples-root examples --embed-runtime-image-tarball "$RUNNER_TEMP/runtime-$arch.tar" --package-file "$RUNNER_TEMP/$arch.xpkg"
+            sha256sum "$RUNNER_TEMP/$arch.xpkg"
+          done
+      - name: Publish OCI package
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        env:
+          VERSION: ${{ inputs.version }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          target="ghcr.io/${GITHUB_REPOSITORY,,}"
+          if docker buildx imagetools inspect "$target:$VERSION" >/dev/null 2>&1; then
+            echo "Refusing to replace an existing release tag."
+            exit 1
+          fi
+          "$RUNNER_TEMP/bin/crossplane" xpkg push --package-files "$RUNNER_TEMP/amd64.xpkg,$RUNNER_TEMP/arm64.xpkg" "$target:$VERSION"
+          docker buildx imagetools inspect "$target:$VERSION"
